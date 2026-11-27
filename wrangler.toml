@@ -2,5 +2,10 @@ name = "rilapp-patrol-telegram"
 main = "worker.js"
 compatibility_date = "2026-11-17"
 
+[[d1_databases]]
+binding = "DB"
+database_name = "railway-gps-alert-state"
+database_id = "165f56f6-29b8-4db0-b98b-56bfac70c477"
+
 [triggers]
 crons = ["* * * * *"]
