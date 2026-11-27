@@ -214,6 +214,38 @@ async function sendTelegram(env, text) {
   }
 }
 
+const WORKER_KEY = "rilapp-patrol-telegram";
+async function monitorEnabled(env) {
+  if (!env.DB) throw new Error("D1 binding DB is missing");
+  const row = await env.DB.prepare("SELECT state_value FROM worker_state WHERE worker_key=?1 AND state_key=?2")
+    .bind(WORKER_KEY, "monitor_enabled").first();
+  return (row?.state_value ?? "true") === "true";
+}
+async function setMonitorEnabled(env, value) {
+  if (!env.DB) throw new Error("D1 binding DB is missing");
+  await env.DB.prepare("INSERT INTO worker_state (worker_key,state_key,state_value,updated_at) VALUES (?1,?2,?3,CURRENT_TIMESTAMP) ON CONFLICT(worker_key,state_key) DO UPDATE SET state_value=excluded.state_value,updated_at=CURRENT_TIMESTAMP")
+    .bind(WORKER_KEY, "monitor_enabled", value ? "true" : "false").run();
+}
+async function telegramWebhook(request, env) {
+  if (!env.CONTROL_TOKEN || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.CONTROL_TOKEN) {
+    return json({ ok: false, error: "Unauthorized webhook" }, 401);
+  }
+  const update = await request.json().catch(() => null);
+  const message = update?.message;
+  if (!message?.text || String(message.chat?.id) !== String(env.TELEGRAM_CHAT_ID)) return json({ ok: true, ignored: true });
+  const command = message.text.trim().split(/\\s+/)[0].split("@")[0].toLowerCase();
+  if (command === "/pause") {
+    await setMonitorEnabled(env, false);
+    await sendTelegram(env, "⏸️ <b>P1–P21 monitoring PAUSED</b>\\nRILAPP login/report/battery fetch बंद हैं। फिर शुरू करने के लिए /resume भेजें।");
+  } else if (command === "/resume") {
+    await setMonitorEnabled(env, true);
+    await sendTelegram(env, "▶️ <b>P1–P21 monitoring RESUMED</b>\\nअगले scheduled cycle से monitoring शुरू होगी।");
+  } else if (command === "/health" || command === "/start") {
+    await sendTelegram(env, "P1–P21 Worker: <b>Online</b>\\nMonitoring: <b>" + ((await monitorEnabled(env)) ? "ON" : "PAUSED") + "</b>\\nCommands: /pause, /resume, /health");
+  }
+  return json({ ok: true });
+}
+
 function updateCookieJar(response, jar) {
   const setCookies = response.headers.getSetCookie ? response.headers.getSetCookie() : [response.headers.get("set-cookie") || ""];
   for (const item of setCookies) {
@@ -250,6 +282,7 @@ async function fetchWithJar(url, init, jar) {
 }
 
 async function runMonitor(env, { force = false } = {}) {
+  if (!(await monitorEnabled(env))) return { skipped: true, reason: "paused" };
   const missing = ["RILAPP_USERNAME", "RILAPP_PASSWORD", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"].filter(k => !env[k]);
   if (missing.length) {
     console.log("Monitor not configured; missing secrets:", missing.join(", "));
@@ -325,6 +358,26 @@ async function runMonitor(env, { force = false } = {}) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/telegram" && request.method === "POST") {
+      return telegramWebhook(request, env);
+    }
+    if (url.pathname === "/setup-webhook" && request.method === "POST") {
+      if (!env.CONTROL_TOKEN || request.headers.get("authorization") !== `Bearer ${env.CONTROL_TOKEN}`) {
+        return json({ ok: false, error: "Unauthorized" }, 401);
+      }
+      if (!/^[A-Za-z0-9_-]{1,256}$/.test(env.CONTROL_TOKEN)) {
+        return json({ ok: false, error: "CONTROL_TOKEN must contain only A-Z, a-z, 0-9, _ or - to be used as Telegram webhook secret" }, 400);
+      }
+      const webhookUrl = new URL("/telegram", request.url).toString();
+      const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setWebhook`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: webhookUrl, secret_token: env.CONTROL_TOKEN, allowed_updates: ["message"] }),
+      });
+      const result = await r.json().catch(() => ({}));
+      if (!r.ok || !result.ok) return json({ ok: false, error: result.description || "Telegram setWebhook failed" }, 502);
+      return json({ ok: true, webhook: webhookUrl, telegram: result.result });
+    }
     if (url.pathname === "/health") {
       return json({
         ok: true,
@@ -334,7 +387,8 @@ export default {
         cronExpected: "* * * * *",
         reportDevices: "P1-P21",
         monitoringWindow: "22:50-07:15 IST",
-        secretsConfigured: ["RILAPP_USERNAME", "RILAPP_PASSWORD", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"].every(k => Boolean(env[k])),
+        monitoring: await monitorEnabled(env),
+        secretsConfigured: ["RILAPP_USERNAME", "RILAPP_PASSWORD", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "CONTROL_TOKEN"].every(k => Boolean(env[k])),
       });
     }
     if (url.pathname === "/run") {
@@ -356,6 +410,7 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
       try {
+        if (!(await monitorEnabled(env))) return;
         await runMonitor(env);
       } catch (firstError) {
         console.error("Scheduled RILAPP monitor failed; retrying in 30 seconds:", firstError?.message || String(firstError));
