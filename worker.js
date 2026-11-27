@@ -376,7 +376,17 @@ export default {
       });
       const result = await r.json().catch(() => ({}));
       if (!r.ok || !result.ok) return json({ ok: false, error: result.description || "Telegram setWebhook failed" }, 502);
-      return json({ ok: true, webhook: webhookUrl, telegram: result.result });
+      const commandsResponse = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setMyCommands`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ commands: [
+          { command: "pause", description: "Pause P1-P21 RILAPP monitoring" },
+          { command: "resume", description: "Resume P1-P21 RILAPP monitoring" },
+          { command: "health", description: "Check P1-P21 monitoring status" }
+        ] })
+      });
+      const commandsResult = await commandsResponse.json().catch(() => ({}));
+      return json({ ok: true, webhook: webhookUrl, telegram: result.result, commandsConfigured: Boolean(commandsResult.ok) });
     }
     if (url.pathname === "/health") {
       return json({
