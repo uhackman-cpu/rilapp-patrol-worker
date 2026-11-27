@@ -233,15 +233,15 @@ async function telegramWebhook(request, env) {
   const update = await request.json().catch(() => null);
   const message = update?.message;
   if (!message?.text || String(message.chat?.id) !== String(env.TELEGRAM_CHAT_ID)) return json({ ok: true, ignored: true });
-  const command = message.text.trim().split(/\\s+/)[0].split("@")[0].toLowerCase();
+  const command = message.text.trim().split(/\s+/)[0].split("@")[0].toLowerCase();
   if (command === "/pause") {
     await setMonitorEnabled(env, false);
-    await sendTelegram(env, "⏸️ <b>P1–P21 monitoring PAUSED</b>\\nRILAPP login/report/battery fetch बंद हैं। फिर शुरू करने के लिए /resume भेजें।");
+    await sendTelegram(env, "⏸️ <b>P1–P21 monitoring PAUSED</b>\nRILAPP login/report/battery fetch बंद हैं। फिर शुरू करने के लिए /resume भेजें।");
   } else if (command === "/resume") {
     await setMonitorEnabled(env, true);
-    await sendTelegram(env, "▶️ <b>P1–P21 monitoring RESUMED</b>\\nअगले scheduled cycle से monitoring शुरू होगी।");
+    await sendTelegram(env, "▶️ <b>P1–P21 monitoring RESUMED</b>\nअगले scheduled cycle से monitoring शुरू होगी।");
   } else if (command === "/health" || command === "/start") {
-    await sendTelegram(env, "P1–P21 Worker: <b>Online</b>\\nMonitoring: <b>" + ((await monitorEnabled(env)) ? "ON" : "PAUSED") + "</b>\\nCommands: /pause, /resume, /health");
+    await sendTelegram(env, "P1–P21 Worker: <b>Online</b>\nMonitoring: <b>" + ((await monitorEnabled(env)) ? "ON" : "PAUSED") + "</b>\\nCommands: /pause, /resume, /health");
   }
   return json({ ok: true });
 }
