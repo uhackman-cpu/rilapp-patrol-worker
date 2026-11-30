@@ -5,7 +5,7 @@ compatibility_date = "2026-11-17"
 [[d1_databases]]
 binding = "DB"
 database_name = "railway-gps-alert-state"
-database_id = "165f56f6-29b8-4db0-b98b-56bfac70c477"
+database_id = "72ecef47-ed63-4ecd-a0b3-16ae2099f52a"
 
 [triggers]
 crons = ["* * * * *"]
